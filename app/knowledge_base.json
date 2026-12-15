@@ -1,0 +1,110 @@
+[
+  {
+    "id": "MITRE-T1498",
+    "title": "Network Denial of Service (DDoS-UDP / SYN Flood)",
+    "protocols": [
+      "UDP",
+      "TCP",
+      "ICMP"
+    ],
+    "keywords": [
+      "udp",
+      "syn_count",
+      "packet_rate",
+      "tot_sum",
+      "ddos",
+      "flood",
+      "ack_count"
+    ],
+    "summary": "High-rate packet bursts, elevated SYN/UDP counts, and abnormal byte totals indicate volumetric DDoS flooding targeting IoT edge gateways."
+  },
+  {
+    "id": "CVE-2023-4567",
+    "title": "Modbus/TCP Function Code 0x10 Unauthorized PLC Write",
+    "protocols": [
+      "Modbus/TCP",
+      "TCP"
+    ],
+    "keywords": [
+      "modbus",
+      "function_code",
+      "0x10",
+      "plc",
+      "register",
+      "write",
+      "tcp_dport"
+    ],
+    "summary": "Excessive Modbus function code 0x10 (Write Multiple Registers) requests indicate unauthorized PLC register manipulation or code injection in IIoT control networks."
+  },
+  {
+    "id": "MITRE-T1557",
+    "title": "Adversary-in-the-Middle: ARP Spoofing / MITM",
+    "protocols": [
+      "ARP",
+      "IPv4"
+    ],
+    "keywords": [
+      "arp",
+      "opcode",
+      "spoofing",
+      "mitm",
+      "src_ip",
+      "mac"
+    ],
+    "summary": "Abnormal ARP opcode frequencies and unsolicited ARP replies signal cache poisoning and man-in-the-middle interception across local IoT segments."
+  },
+  {
+    "id": "CVE-2021-41039",
+    "title": "MQTT Broker Authentication Brute-Force & Topic Flooding",
+    "protocols": [
+      "MQTT",
+      "TCP"
+    ],
+    "keywords": [
+      "mqtt",
+      "connect",
+      "publish",
+      "qos",
+      "auth_fail",
+      "payload_len",
+      "msg_rate"
+    ],
+    "summary": "Repeated MQTT CONNECT attempts, malformed topic subscriptions, or high-frequency PUBLISH bursts indicate credential brute-forcing or broker exhaustion."
+  },
+  {
+    "id": "MITRE-T1190",
+    "title": "Exploit Public-Facing Application / SQL & Command Injection",
+    "protocols": [
+      "HTTP",
+      "TCP"
+    ],
+    "keywords": [
+      "http",
+      "uri_len",
+      "sql",
+      "payload_entropy",
+      "injection",
+      "header_length"
+    ],
+    "summary": "High payload entropy and abnormal HTTP header/URI lengths indicate injection attempts against exposed IoT management interfaces."
+  },
+  {
+    "id": "MITRE-T1046",
+    "title": "Network Service Discovery & Botnet Reconnaissance",
+    "protocols": [
+      "TCP",
+      "UDP",
+      "ICMP"
+    ],
+    "keywords": [
+      "scan",
+      "rst_count",
+      "fin_count",
+      "port_entropy",
+      "recon",
+      "botnet",
+      "syn_flag"
+    ],
+    "summary": "Elevated TCP RST/FIN ratios and rapid multi-port probing indicate automated botnet scanning (e.g., Mirai-style reconnaissance)."
+  }
+]
