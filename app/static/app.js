@@ -1,6 +1,7 @@
 let currentDataset = "edge_iiotset";
 let currentSensitivity = "balanced";
 let currentSamples = [];
+let currentFeatures = [];
 
 async function loadDataset(dsId) {
   currentDataset = dsId;
@@ -14,6 +15,7 @@ async function loadDataset(dsId) {
   const res = await fetch(`/api/datasets/${dsId}`);
   const data = await res.json();
 
+  currentFeatures = data.features || [];
   document.getElementById("dsTitle").textContent = data.name;
   document.getElementById("dsDomain").textContent = data.domain;
   document.getElementById("dsDesc").textContent = data.description;
@@ -146,6 +148,88 @@ function renderResult(out) {
 
   document.getElementById("jsonOutput").textContent = JSON.stringify(out.final_json, null, 2);
 }
+
+function renderDeviceCards(devices, isThreat) {
+  if (!devices || devices.length === 0) {
+    return `<p class="text-xs text-slate-400">No ${isThreat ? "threat" : "safe"} devices detected in this file.</p>`;
+  }
+  return devices
+    .map((d) => {
+      const borderClass = isThreat ? "border-rose-500/30" : "border-emerald-500/30";
+      const titleClass = isThreat ? "text-rose-300" : "text-emerald-300";
+      return `
+        <div class="bg-slate-900 border ${borderClass} rounded-lg p-3 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold ${titleClass}">${d.device_id}</span>
+            <span class="text-[11px] font-mono text-slate-300">Peak Risk: ${(d.max_risk_score * 100).toFixed(1)}%</span>
+          </div>
+          <p class="text-xs text-slate-300">${d.reason}</p>
+          <div class="text-[11px] text-slate-400">
+            Flows: ${d.flows_analyzed} (Threat: ${d.threat_flows}, Safe: ${d.safe_flows}) •
+            ${isThreat ? `Threats: ${d.detected_threats.join(", ")}` : `Top Features: ${d.key_features.join(", ")}`}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fileInput = document.getElementById("trafficFileInput");
+  if (!fileInput.files || fileInput.files.length === 0) {
+    alert("Please select a CSV, log, or PCAP/text traffic file first.");
+    return;
+  }
+
+  const btn = document.getElementById("uploadAnalyzeBtn");
+  btn.textContent = "Classifying Devices...";
+  btn.disabled = true;
+
+  try {
+    const fd = new FormData();
+    fd.append("file", fileInput.files[0]);
+    fd.append("dataset", currentDataset);
+    fd.append("sensitivity_mode", currentSensitivity);
+
+    const res = await fetch("/api/upload-dataset", {
+      method: "POST",
+      body: fd,
+    });
+    const data = await res.json();
+
+    const sumEl = document.getElementById("uploadSummary");
+    sumEl.textContent = data.summary;
+    sumEl.classList.remove("hidden");
+
+    document.getElementById("deviceResultsGrid").classList.remove("hidden");
+    document.getElementById("safeCountBadge").textContent = data.safe_count;
+    document.getElementById("threatCountBadge").textContent = data.threat_count;
+    document.getElementById("safeDevicesList").innerHTML = renderDeviceCards(data.safe_devices, false);
+    document.getElementById("threatDevicesList").innerHTML = renderDeviceCards(data.threat_devices, true);
+  } finally {
+    btn.textContent = "Upload & Classify Devices";
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("downloadSampleCsvBtn").addEventListener("click", () => {
+  const header = ["device_id", ...currentFeatures];
+  const rows = [
+    ["192.168.1.10", "0.20", "0.18", "0.22", "0.15", "0.19", "0.24", "0.21", "0.17"],
+    ["192.168.1.11", "0.23", "0.20", "0.19", "0.16", "0.21", "0.22", "0.25", "0.18"],
+    ["192.168.1.45", "0.91", "0.86", "0.88", "0.79", "0.65", "0.84", "0.42", "0.77"],
+    ["192.168.1.88", "0.85", "0.30", "0.92", "0.83", "0.71", "0.80", "0.31", "0.68"],
+  ];
+  const csvContent = [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${currentDataset}_sample_devices.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
 
 document.querySelectorAll(".ds-tab").forEach((btn) => {
   btn.addEventListener("click", () => loadDataset(btn.dataset.ds));
