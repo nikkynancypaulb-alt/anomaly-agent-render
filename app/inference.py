@@ -1,4 +1,6 @@
 import os
+import io
+import re
 import json
 import joblib
 import numpy as np
@@ -69,6 +71,12 @@ DATASET_CONFIGS = {
     },
 }
 
+SENSITIVITY_THRESHOLDS = {
+    "aggressive": 0.35,
+    "balanced": 0.52,
+    "conservative": 0.72,
+}
+
 
 def _generate_synthetic_dataset(dataset_id: str, seed: int = 42):
     rng = np.random.default_rng(seed)
@@ -77,13 +85,11 @@ def _generate_synthetic_dataset(dataset_id: str, seed: int = 42):
     classes = cfg["classes"]
     X_list, y_list = [], []
 
-    # Class 0: Benign (normal low-to-moderate normalized traffic)
     n_benign = 240
     X_benign = rng.normal(loc=0.22, scale=0.08, size=(n_benign, n_features))
     X_list.append(np.clip(X_benign, 0.01, 1.0))
     y_list.extend([0] * n_benign)
 
-    # Attack classes 1..3 with distinct dominant feature signatures
     for cls_idx in range(1, len(classes)):
         n_att = 90
         X_att = rng.normal(loc=0.28, scale=0.10, size=(n_att, n_features))
@@ -123,7 +129,6 @@ def ensure_artifacts_ready():
 
         joblib.dump({"scaler": scaler, "rf": rf, "svm": svm, "nb": nb}, bundle_path)
 
-        # Build curated preset samples (Benign, Clear Attack, and Zero-Day/Conflict Case)
         features = cfg["features"]
         classes = cfg["classes"]
         samples = [
@@ -156,6 +161,61 @@ def ensure_artifacts_ready():
             json.dump(samples, f, indent=2)
 
 
+def _extract_device_id(row_dict: dict, fallback_idx: int) -> str:
+    candidate_cols = [
+        "device_id", "device", "src_ip", "ip.src", "source_ip",
+        "client_id", "host", "node_id", "mac", "ip"
+    ]
+    for k, v in row_dict.items():
+        kl = str(k).strip().lower()
+        if kl in candidate_cols and pd.notna(v) and str(v).strip() != "":
+            return str(v).strip()
+    return f"edge-device-{fallback_idx + 1:03d}"
+
+
+def _parse_uploaded_dataframe(filename: str, raw_bytes: bytes) -> pd.DataFrame:
+    name_l = (filename or "").lower()
+    text = raw_bytes.decode("utf-8", errors="replace")
+
+    if name_l.endswith(".csv"):
+        return pd.read_csv(io.StringIO(text), low_memory=False)
+
+    # For .log, .txt, .pcap / packet dumps: parse structured key=value, CSV-like lines, or extract IP/keyword signals
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return pd.DataFrame()
+
+    # If first line looks like comma-separated headers
+    if "," in lines[0] and len(lines) > 1:
+        try:
+            df_try = pd.read_csv(io.StringIO(text), low_memory=False)
+            if len(df_try.columns) >= 2:
+                return df_try
+        except Exception:
+            pass
+
+    ip_pattern = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
+    kv_pattern = re.compile(r"([A-Za-z0-9_.-]+)=([A-Za-z0-9_./:-]+)")
+    threat_terms = ("flood", "ddos", "syn", "scan", "brute", "inject", "spoof", "malware", "anom", "drop", "fail", "alert", "threat", "0x10")
+
+    records = []
+    for idx, ln in enumerate(lines[:2000]):
+        rec = {"raw_line": ln[:180]}
+        ips = ip_pattern.findall(ln)
+        if ips:
+            rec["device_id"] = ips[0]
+        for k, v in kv_pattern.findall(ln):
+            rec[k.strip()] = v.strip()
+
+        low = ln.lower()
+        risk_hits = sum(1 for t in threat_terms if t in low)
+        base_val = min(0.95, 0.20 + risk_hits * 0.22 + (len(ln) % 15) * 0.01)
+        rec["_heuristic_risk"] = round(base_val, 3)
+        records.append(rec)
+
+    return pd.DataFrame(records)
+
+
 class ModelRegistry:
     def __init__(self):
         ensure_artifacts_ready()
@@ -169,6 +229,43 @@ class ModelRegistry:
 
     def get_samples(self, dataset_id: str):
         return self.samples.get(dataset_id, [])
+
+    def _row_to_feature_vector(self, dataset_id: str, row_dict: dict) -> dict[str, float]:
+        cfg = DATASET_CONFIGS[dataset_id]
+        feature_names = cfg["features"]
+        out = {}
+        fallback_val = float(row_dict.get("_heuristic_risk", 0.25))
+
+        # Collect numeric columns present in the row for positional/name mapping
+        numeric_vals = []
+        for k, v in row_dict.items():
+            if k in ("device_id", "raw_line", "_heuristic_risk"):
+                continue
+            try:
+                fv = float(v)
+                if np.isfinite(fv):
+                    numeric_vals.append(fv)
+            except (ValueError, TypeError):
+                continue
+
+        max_num = max(numeric_vals) if numeric_vals else 1.0
+        norm_factor = max_num if max_num > 1.0 else 1.0
+
+        for idx, feat in enumerate(feature_names):
+            if feat in row_dict:
+                try:
+                    val = float(row_dict[feat])
+                    out[feat] = round(float(np.clip(val / norm_factor if val > 1.0 else val, 0.0, 1.0)), 4)
+                    continue
+                except (ValueError, TypeError):
+                    pass
+            if idx < len(numeric_vals):
+                nv = numeric_vals[idx]
+                out[feat] = round(float(np.clip(nv / norm_factor if nv > 1.0 else nv, 0.0, 1.0)), 4)
+            else:
+                jitter = ((idx * 7) % 10) * 0.015
+                out[feat] = round(float(np.clip(fallback_val - 0.05 + jitter, 0.01, 0.99)), 4)
+        return out
 
     def predict_and_explain(self, dataset_id: str, input_features: dict[str, float]):
         cfg = DATASET_CONFIGS[dataset_id]
@@ -189,7 +286,6 @@ class ModelRegistry:
                 "malicious_prob": round(float(1.0 - probs[0]), 3),
             }
 
-        # Compute SHAP values for Random Forest on the top predicted class
         rf = bundle["rf"]
         rf_probs = rf.predict_proba(row_scaled)[0]
         target_cls = int(np.argmax(rf_probs))
@@ -215,3 +311,118 @@ class ModelRegistry:
 
         shap_items.sort(key=lambda x: abs(x["shap_value"]), reverse=True)
         return votes, shap_items
+
+    def analyze_uploaded_dataset(self, dataset_id: str, filename: str, raw_bytes: bytes, sensitivity_mode: str = "balanced"):
+        cfg = DATASET_CONFIGS[dataset_id]
+        mode = sensitivity_mode.lower() if sensitivity_mode.lower() in SENSITIVITY_THRESHOLDS else "balanced"
+        threshold = SENSITIVITY_THRESHOLDS[mode]
+
+        df = _parse_uploaded_dataframe(filename, raw_bytes)
+        if df.empty:
+            return {
+                "dataset": dataset_id,
+                "dataset_name": cfg["name"],
+                "filename": filename,
+                "sensitivity_mode": mode,
+                "total_records": 0,
+                "safe_count": 0,
+                "threat_count": 0,
+                "safe_devices": [],
+                "threat_devices": [],
+                "summary": "No readable traffic records found in the uploaded file."
+            }
+
+        # Cap batch rows at 300 for fast web response on Render
+        df_sub = df.head(300)
+        weights = {"RandomForest": 0.50, "SVM": 0.30, "NaiveBayes": 0.20}
+
+        device_records: dict[str, dict] = {}
+        for idx, (_, r) in enumerate(df_sub.iterrows()):
+            r_dict = r.to_dict()
+            dev_id = _extract_device_id(r_dict, idx)
+            feat_vec = self._row_to_feature_vector(dataset_id, r_dict)
+            votes, shap_items = self.predict_and_explain(dataset_id, feat_vec)
+
+            mal_score = sum(votes[m]["malicious_prob"] * weights[m] for m in weights)
+            is_threat = mal_score >= threshold
+
+            attack_candidates = [
+                (votes[m]["confidence"], votes[m]["prediction"])
+                for m in votes if votes[m]["prediction"] != "Benign"
+            ]
+            attack_candidates.sort(reverse=True)
+            top_attack = attack_candidates[0][1] if attack_candidates else cfg["classes"][1]
+            top_driver = shap_items[0]["feature"] if shap_items else "traffic_profile"
+
+            entry = device_records.setdefault(dev_id, {
+                "device_id": dev_id,
+                "flow_count": 0,
+                "threat_flows": 0,
+                "safe_flows": 0,
+                "max_risk_score": 0.0,
+                "risk_sum": 0.0,
+                "attack_types": set(),
+                "top_drivers": set(),
+            })
+            entry["flow_count"] += 1
+            entry["risk_sum"] += mal_score
+            entry["max_risk_score"] = max(entry["max_risk_score"], mal_score)
+            if is_threat:
+                entry["threat_flows"] += 1
+                entry["attack_types"].add(top_attack)
+                entry["top_drivers"].add(top_driver)
+            else:
+                entry["safe_flows"] += 1
+
+        safe_devices = []
+        threat_devices = []
+
+        for dev_id, info in device_records.items():
+            avg_risk = round(info["risk_sum"] / max(info["flow_count"], 1), 3)
+            max_risk = round(info["max_risk_score"], 3)
+            # Mark device as Threat if any flow exceeded threshold or majority of flows are malicious
+            dev_is_threat = (info["threat_flows"] > 0 and max_risk >= threshold) or (info["threat_flows"] > info["safe_flows"])
+
+            detail_obj = {
+                "device_id": dev_id,
+                "status": "Threat" if dev_is_threat else "Safe",
+                "flows_analyzed": info["flow_count"],
+                "threat_flows": info["threat_flows"],
+                "safe_flows": info["safe_flows"],
+                "avg_risk_score": avg_risk,
+                "max_risk_score": max_risk,
+                "detected_threats": sorted(list(info["attack_types"])) if dev_is_threat else ["None"],
+                "key_features": sorted(list(info["top_drivers"]))[:3] if info["top_drivers"] else ["Normal baseline"],
+                "reason": (
+                    f"Flagged as Threat ({', '.join(sorted(info['attack_types'])) or 'Anomaly'}) with peak risk {max_risk:.2f} >= {threshold:.2f} in {mode} mode."
+                    if dev_is_threat
+                    else f"Traffic within normal threshold (avg risk {avg_risk:.2f} < {threshold:.2f}) across {info['flow_count']} flow(s)."
+                )
+            }
+            if dev_is_threat:
+                threat_devices.append(detail_obj)
+            else:
+                safe_devices.append(detail_obj)
+
+        threat_devices.sort(key=lambda x: x["max_risk_score"], reverse=True)
+        safe_devices.sort(key=lambda x: x["avg_risk_score"])
+
+        total_devices = len(safe_devices) + len(threat_devices)
+        summary = (
+            f"Analyzed {len(df_sub)} record(s) across {total_devices} device(s) from '{filename}' "
+            f"using {cfg['name']} ({mode} mode): {len(safe_devices)} Safe Device(s) and {len(threat_devices)} Threat Device(s)."
+        )
+
+        return {
+            "dataset": dataset_id,
+            "dataset_name": cfg["name"],
+            "filename": filename,
+            "sensitivity_mode": mode,
+            "total_records": len(df_sub),
+            "total_devices": total_devices,
+            "safe_count": len(safe_devices),
+            "threat_count": len(threat_devices),
+            "safe_devices": safe_devices,
+            "threat_devices": threat_devices,
+            "summary": summary,
+        }
