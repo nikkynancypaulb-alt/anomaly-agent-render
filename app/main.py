@@ -28,8 +28,9 @@ async def index(request: Request):
         for ds_id, cfg in DATASET_CONFIGS.items()
     ]
     return templates.TemplateResponse(
+        request,
         "index.html",
-        {"request": request, "datasets": datasets_meta}
+        {"datasets": datasets_meta},
     )
 
 
