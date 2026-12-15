@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -90,4 +90,21 @@ async def analyze(payload: AnalyzeRequest):
         reasoning_trace=agent_out["reasoning_trace"],
         explanation=agent_out["explanation"],
         final_json=agent_out["final_json"],
+    )
+
+
+@app.post("/api/upload-dataset")
+async def upload_dataset(
+    file: UploadFile = File(...),
+    dataset: str = Form("edge_iiotset"),
+    sensitivity_mode: str = Form("balanced"),
+):
+    if dataset not in DATASET_CONFIGS:
+        raise HTTPException(status_code=404, detail="Unknown dataset")
+    raw_bytes = await file.read()
+    return registry.analyze_uploaded_dataset(
+        dataset_id=dataset,
+        filename=file.filename or "uploaded_traffic.csv",
+        raw_bytes=raw_bytes,
+        sensitivity_mode=sensitivity_mode,
     )
