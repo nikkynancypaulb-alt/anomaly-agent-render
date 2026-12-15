@@ -1,0 +1,42 @@
+[
+  {
+    "case_id": "LTM-001",
+    "dataset": "edge_iiotset",
+    "attack_type": "PLC_Code_Injection",
+    "signature": "High Modbus function_code_0x10 + elevated packet_rate",
+    "resolution": "Overrode low-confidence SVM benign vote after confirming CVE-2023-4567 pattern.",
+    "days_ago": 2
+  },
+  {
+    "case_id": "LTM-002",
+    "dataset": "cic_iot2023",
+    "attack_type": "DDoS-UDP",
+    "signature": "High UDP flag ratio + surge in Tot sum and AVG packet size",
+    "resolution": "Confirmed volumetric UDP flood; isolated edge gateway upstream port.",
+    "days_ago": 4
+  },
+  {
+    "case_id": "LTM-003",
+    "dataset": "ton_iot",
+    "attack_type": "Telemetry_Injection",
+    "signature": "Anomalous sensor payload entropy + irregular inter-arrival time",
+    "resolution": "Flagged spoofed IIoT telemetry stream despite moderate classifier margin.",
+    "days_ago": 5
+  },
+  {
+    "case_id": "LTM-004",
+    "dataset": "bot_iot",
+    "attack_type": "Botnet_DDoS_Recon",
+    "signature": "High syn_count + elevated rst_count across sequential ports",
+    "resolution": "Identified Mirai-variant scan-to-flood transition.",
+    "days_ago": 3
+  },
+  {
+    "case_id": "LTM-005",
+    "dataset": "mqtt_iot_ids2020",
+    "attack_type": "MQTT_BruteForce_Flood",
+    "signature": "Spike in MQTT CONNECT/PUBLISH rate + auth failure flags",
+    "resolution": "Blocked rogue MQTT client ID attempting broker credential stuffing.",
+    "days_ago": 1
+  }
+]
