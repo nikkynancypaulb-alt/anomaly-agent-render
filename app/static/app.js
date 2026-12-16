@@ -2,6 +2,48 @@ let currentDataset = "edge_iiotset";
 let currentSensitivity = "balanced";
 let currentSamples = [];
 let currentFeatures = [];
+let isApplyingPreset = false;
+
+function setScenarioStatusLabel(isCustom, scenarioText = "") {
+  const statusEl = document.getElementById("sampleScenario");
+  if (!statusEl) return;
+  statusEl.textContent = isCustom
+    ? "Scenario: Custom Input (Manual Values)"
+    : `Scenario: ${scenarioText}`;
+}
+
+function bindFeatureEditListeners() {
+  document.querySelectorAll(".feat-input").forEach((inp) => {
+    const onManualEdit = () => {
+      if (isApplyingPreset) return;
+      const select = document.getElementById("sampleSelect");
+      if (select && select.value !== "custom") {
+        select.value = "custom";
+      }
+      setScenarioStatusLabel(true);
+    };
+    inp.addEventListener("input", onManualEdit);
+    inp.addEventListener("change", onManualEdit);
+  });
+}
+
+function populateScenarioDropdown(samples) {
+  const select = document.getElementById("sampleSelect");
+  select.innerHTML = "";
+
+  // Always include "Custom Input" for every benchmark
+  const customOpt = document.createElement("option");
+  customOpt.value = "custom";
+  customOpt.textContent = "Custom Input";
+  select.appendChild(customOpt);
+
+  samples.forEach((s, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = s.label;
+    select.appendChild(opt);
+  });
+}
 
 async function loadDataset(dsId) {
   currentDataset = dsId;
@@ -25,28 +67,23 @@ async function loadDataset(dsId) {
   document.getElementById("metricZd").textContent = `${(data.metrics.zero_day_recall * 100).toFixed(1)}%`;
 
   currentSamples = data.samples || [];
-  const select = document.getElementById("sampleSelect");
-  select.innerHTML = "";
-  currentSamples.forEach((s, idx) => {
-    const opt = document.createElement("option");
-    opt.value = idx;
-    opt.textContent = s.label;
-    select.appendChild(opt);
-  });
+  populateScenarioDropdown(currentSamples);
 
+  const select = document.getElementById("sampleSelect");
   if (currentSamples.length > 0) {
+    select.value = "0";
     applySample(0);
     await runAnalysis();
+  } else {
+    select.value = "custom";
+    applySample("custom");
   }
 }
 
-function applySample(index) {
-  const sample = currentSamples[index];
-  if (!sample) return;
-  document.getElementById("sampleScenario").textContent = `Scenario: ${sample.scenario}`;
+function renderFeatureGrid(featureEntries) {
   const container = document.getElementById("featureInputs");
   container.innerHTML = "";
-  Object.entries(sample.features).forEach(([feat, val]) => {
+  featureEntries.forEach(([feat, val]) => {
     const wrap = document.createElement("div");
     wrap.className = "bg-slate-950 border border-slate-800 rounded-lg p-2";
     wrap.innerHTML = `
@@ -56,6 +93,36 @@ function applySample(index) {
     `;
     container.appendChild(wrap);
   });
+  bindFeatureEditListeners();
+}
+
+function applySample(selection) {
+  if (selection === "custom") {
+    const existingInputs = Array.from(document.querySelectorAll(".feat-input"));
+    if (existingInputs.length > 0) {
+      // Keep whatever values the user already entered or adjusted
+      const entries = existingInputs.map((inp) => [inp.dataset.feat, parseFloat(inp.value) || 0.0]);
+      isApplyingPreset = true;
+      renderFeatureGrid(entries);
+      isApplyingPreset = false;
+    } else if (currentFeatures.length > 0) {
+      const entries = currentFeatures.map((feat) => [feat, 0.1]);
+      isApplyingPreset = true;
+      renderFeatureGrid(entries);
+      isApplyingPreset = false;
+    }
+    setScenarioStatusLabel(true);
+    return;
+  }
+
+  const index = parseInt(selection, 10);
+  const sample = currentSamples[index];
+  if (!sample) return;
+
+  setScenarioStatusLabel(false, sample.scenario);
+  isApplyingPreset = true;
+  renderFeatureGrid(Object.entries(sample.features));
+  isApplyingPreset = false;
 }
 
 async function runAnalysis() {
@@ -236,7 +303,11 @@ document.querySelectorAll(".ds-tab").forEach((btn) => {
 });
 
 document.getElementById("sampleSelect").addEventListener("change", (e) => {
-  applySample(parseInt(e.target.value, 10));
+  if (e.target.value === "custom") {
+    applySample("custom");
+    return;
+  }
+  applySample(e.target.value);
   runAnalysis();
 });
 
